@@ -65,7 +65,7 @@ class BuildV2ProxyEventBodyEncodingTest {
         when(headers.getHeaderString(HttpHeaders.CONTENT_TYPE)).thenReturn(contentType);
 
         String json = controller.buildV2ProxyEvent(
-                "POST", "/echo", "POST /echo",
+                "POST", "/echo", "POST /echo", null, null,
                 "abc123", "us-east-1", "$default", headers, uriInfo, requestBody, "req-1");
 
         JsonNode event = objectMapper.readTree(json);
