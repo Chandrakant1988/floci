@@ -102,6 +102,116 @@ class SamTransformProcessorTest {
     }
 
     @Test
+    void expandSamTemplate_functionWithPackageTypeImage() throws Exception {
+        // PackageType must be carried through to the expanded AWS::Lambda::Function: without it,
+        // CloudFormationResourceProvisioner.buildLambdaDesiredState defaults PackageType to "Zip"
+        // (resolveOrDefault(props, "PackageType", engine, "Zip")), which then forces Runtime/Handler
+        // defaults (nodejs18.x / index.handler) onto a function that never had either — the function
+        // gets created as a Zip function running the wrong runtime instead of the real container image.
+        JsonNode template = objectMapper.readTree("""
+            {
+              "Transform": "AWS::Serverless-2016-10-31",
+              "Resources": {
+                "MyFunc": {
+                  "Type": "AWS::Serverless::Function",
+                  "Properties": {
+                    "PackageType": "Image",
+                    "ImageUri": "000000000000.dkr.ecr.us-east-1.localhost:5100/my-repo:latest"
+                  }
+                }
+              }
+            }
+            """);
+
+        JsonNode expanded = processor.expandSamTemplate(template);
+
+        JsonNode lambdaProps = expanded.path("Resources").path("MyFunc").path("Properties");
+        assertEquals("Image", lambdaProps.path("PackageType").asText());
+        assertEquals("000000000000.dkr.ecr.us-east-1.localhost:5100/my-repo:latest",
+                lambdaProps.path("Code").path("ImageUri").asText());
+        // No Handler/Runtime were declared and none should be synthesized by the transform itself —
+        // CloudFormationResourceProvisioner is responsible for not defaulting them once it sees
+        // PackageType: Image (verified separately in CloudFormationIntegrationTest).
+        assertTrue(lambdaProps.path("Handler").isMissingNode());
+        assertTrue(lambdaProps.path("Runtime").isMissingNode());
+    }
+
+    @Test
+    void expandSamTemplate_functionWithFileSystemConfig() throws Exception {
+        JsonNode template = objectMapper.readTree("""
+            {
+              "Transform": "AWS::Serverless-2016-10-31",
+              "Resources": {
+                "MyFunc": {
+                  "Type": "AWS::Serverless::Function",
+                  "Properties": {
+                    "Handler": "index.handler",
+                    "Runtime": "nodejs20.x",
+                    "InlineCode": "exports.handler = async () => ({});",
+                    "VpcConfig": {
+                      "SubnetIds": ["subnet-0123456789abcdef0"],
+                      "SecurityGroupIds": ["sg-0123456789abcdef0"]
+                    },
+                    "FileSystemConfigs": [{
+                      "Arn": "arn:aws:elasticfilesystem:us-east-1:000000000000:access-point/fsap-0123456789abcdef0",
+                      "LocalMountPath": "/mnt/shared"
+                    }]
+                  }
+                }
+              }
+            }
+            """);
+
+        JsonNode lambdaProps = processor.expandSamTemplate(template)
+                .path("Resources").path("MyFunc").path("Properties");
+
+        assertEquals("subnet-0123456789abcdef0",
+                lambdaProps.path("VpcConfig").path("SubnetIds").get(0).asText());
+        assertEquals("sg-0123456789abcdef0",
+                lambdaProps.path("VpcConfig").path("SecurityGroupIds").get(0).asText());
+        assertEquals("arn:aws:elasticfilesystem:us-east-1:000000000000:"
+                        + "access-point/fsap-0123456789abcdef0",
+                lambdaProps.path("FileSystemConfigs").get(0).path("Arn").asText());
+        assertEquals("/mnt/shared",
+                lambdaProps.path("FileSystemConfigs").get(0).path("LocalMountPath").asText());
+    }
+
+    @Test
+    void expandSamTemplate_functionWithImageConfig() throws Exception {
+        // ImageConfig (EntryPoint/Command/WorkingDirectory overrides for a container-image
+        // function) must also be carried through: CloudFormationResourceProvisioner.provisionLambda
+        // already reads it (putResolvedMapIfPresent(configRequest, props, "ImageConfig", ...)), but
+        // the SAM transform previously dropped it, silently losing any container entry-point/command
+        // override on a PackageType: Image SAM function.
+        JsonNode template = objectMapper.readTree("""
+            {
+              "Transform": "AWS::Serverless-2016-10-31",
+              "Resources": {
+                "MyFunc": {
+                  "Type": "AWS::Serverless::Function",
+                  "Properties": {
+                    "PackageType": "Image",
+                    "ImageUri": "000000000000.dkr.ecr.us-east-1.localhost:5100/my-repo:latest",
+                    "ImageConfig": {
+                      "EntryPoint": ["/bootstrap"],
+                      "Command": ["handler.main"],
+                      "WorkingDirectory": "/var/task"
+                    }
+                  }
+                }
+              }
+            }
+            """);
+
+        JsonNode expanded = processor.expandSamTemplate(template);
+
+        JsonNode imageConfig = expanded.path("Resources").path("MyFunc").path("Properties").path("ImageConfig");
+        assertEquals("/bootstrap", imageConfig.path("EntryPoint").get(0).asText());
+        assertEquals("handler.main", imageConfig.path("Command").get(0).asText());
+        assertEquals("/var/task", imageConfig.path("WorkingDirectory").asText());
+    }
+
+    @Test
     void expandSamTemplate_functionWithExplicitRole() throws Exception {
         JsonNode template = objectMapper.readTree("""
             {

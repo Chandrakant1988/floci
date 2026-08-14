@@ -417,8 +417,10 @@ class SamTransformProcessor {
         ObjectNode lambdaProps = objectMapper.createObjectNode();
 
         copyIfPresent(properties, "FunctionName", lambdaProps);
+        copyIfPresent(properties, "PackageType", lambdaProps);
         copyIfPresent(properties, "Handler", lambdaProps);
         copyIfPresent(properties, "Runtime", lambdaProps);
+        copyIfPresent(properties, "ImageConfig", lambdaProps);
 
         lambdaProps.set("Code", buildLambdaCode(properties));
 
@@ -441,6 +443,8 @@ class SamTransformProcessor {
         copyIfPresent(properties, "Architectures", lambdaProps);
         copyIfPresent(properties, "ReservedConcurrentExecutions", lambdaProps);
         copyIfPresent(properties, "EphemeralStorage", lambdaProps);
+        copyIfPresent(properties, "VpcConfig", lambdaProps);
+        copyIfPresent(properties, "FileSystemConfigs", lambdaProps);
 
         JsonNode tracing = properties.path("Tracing");
         if (!tracing.isMissingNode()) {
